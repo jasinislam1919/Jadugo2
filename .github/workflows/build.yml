@@ -266,7 +266,7 @@ jobs:
             // ---------- auto accept / remove ----------
             function next(ms) { clearTimeout(timer); timer = setTimeout(step, ms); }
             function hold(why) { busy = false; state.holdUntil = Date.now() + 6 * 3600000; state.why = why; save(); render(); say(why); next(60000); }
-            function pause() { busy = false; return 4000 + Math.random() * 4000; }
+            function pause() { busy = false; return 400 + Math.random() * 400; }
             function step() {
               rollDay(); render();
               if (busy) return;
@@ -283,7 +283,7 @@ jobs:
               ses('jf_go', 0);
               var b = buttons(document, CONFIRM).filter(function (x) { var c = cardOf(x); return tried.get(x) !== (c ? info(c).join('|') : ''); })[0];
               if (!b) {
-                if (++idle < 6) { say('Looking for requests…'); window.scrollBy(0, window.innerHeight * 0.8); return next(2500); }
+                if (++idle < 6) { say('Looking for requests…'); window.scrollBy(0, window.innerHeight * 0.8); return next(800); }
                 say('No more requests. Checking again in 2 min');
                 clearTimeout(timer);
                 timer = setTimeout(function () { if (running()) location.reload(); else step(); }, 120000);
@@ -296,7 +296,7 @@ jobs:
               var before = lines(document.body);
               say('Accepting…');
               press(b);
-              setTimeout(function () { check(b, who, key, before); }, 3500);
+              setTimeout(function () { check(b, who, key, before); }, 600);
             }
             function check(b, who, key, before) {
               var msg = newText(before);
@@ -310,7 +310,7 @@ jobs:
                   var d = removeButtonFor(who);
                   if (d) { press(d); state.removed++; removals++; fails = 0; save(); }
                   render(); next(pause());
-                }, 1500);
+                }, 500);
               }
               if (LIMIT.test(msg)) return hold('Stopped: unclear limit message. Please check');
               var c = b.isConnected && visible(b) && matches(b, CONFIRM) ? cardOf(b) : null;
@@ -331,7 +331,7 @@ jobs:
             mount(); setInterval(mount, 2000);
             rollDay(); render();
             say('Starting…');
-            next(2500);
+            next(800);
           })();
           JADUGO_END
       - name: Build APK
