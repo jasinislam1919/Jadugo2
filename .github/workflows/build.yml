@@ -1,0 +1,344 @@
+name: Build JadugoFBF
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.9'
+      - name: Create app files
+        run: |
+          mkdir -p app/src/main/java/com/jadugo/fbf app/src/main/assets
+          cat > settings.gradle <<'JADUGO_END'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+              plugins { id 'com.android.application' version '8.7.3' }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = 'JadugoFBF'
+          include ':app'
+          JADUGO_END
+          cat > app/build.gradle <<'JADUGO_END'
+          plugins { id 'com.android.application' }
+
+          android {
+              namespace 'com.jadugo.fbf'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'com.jadugo.fbf'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 2
+                  versionName '2.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          JADUGO_END
+          cat > app/src/main/AndroidManifest.xml <<'JADUGO_END'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application
+                  android:label="JadugoFBF"
+                  android:allowBackup="false"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          JADUGO_END
+          cat > app/src/main/java/com/jadugo/fbf/MainActivity.java <<'JADUGO_END'
+          package com.jadugo.fbf;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.view.WindowManager;
+          import android.webkit.CookieManager;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import java.io.InputStream;
+          import java.util.Scanner;
+
+          public class MainActivity extends Activity {
+              private WebView web;
+              private String script = "";
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+                  try (InputStream in = getAssets().open("jadugo.js");
+                       Scanner s = new Scanner(in, "UTF-8").useDelimiter("\\A")) {
+                      script = s.next();
+                  } catch (Exception e) {
+                      throw new RuntimeException(e);
+                  }
+
+                  web = new WebView(this);
+                  WebSettings ws = web.getSettings();
+                  ws.setJavaScriptEnabled(true);
+                  ws.setDomStorageEnabled(true);
+                  ws.setAllowFileAccess(false);
+                  CookieManager.getInstance().setAcceptCookie(true);
+
+                  web.setWebChromeClient(new WebChromeClient());
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                          Uri u = r.getUrl();
+                          if (isFacebook(u)) return false;
+                          String scheme = u.getScheme();
+                          if ("https".equals(scheme) || "http".equals(scheme)) {
+                              try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
+                          }
+                          return true;
+                      }
+
+                      @Override
+                      public void onPageFinished(WebView v, String url) {
+                          if (isFacebook(Uri.parse(url))) v.evaluateJavascript(script, null);
+                          CookieManager.getInstance().flush();
+                      }
+                  });
+
+                  setContentView(web);
+                  web.loadUrl("https://m.facebook.com/");
+              }
+
+              private static boolean isFacebook(Uri u) {
+                  String h = u.getHost();
+                  return "https".equals(u.getScheme()) && h != null
+                          && (h.equals("facebook.com") || h.endsWith(".facebook.com"));
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (web.canGoBack()) web.goBack();
+                  else super.onBackPressed();
+              }
+
+              @Override
+              protected void onPause() {
+                  CookieManager.getInstance().flush();
+                  super.onPause();
+              }
+          }
+          JADUGO_END
+          cat > app/src/main/assets/jadugo.js <<'JADUGO_END'
+          (function () {
+            if (window.__jadugo || window.top !== window) return;
+            window.__jadugo = true;
+
+            var KEY = 'jadugo_fbf';
+            var CONFIRM = /^(confirm( friend request)?|accept( friend request)?|confirm .{1,60} friend request|নিশ্চিত করুন|কনফার্ম করুন|কনফার্ম)$/i;
+            var REMOVE = /^(delete( request| friend request)?|remove|delete .{1,60} friend request|মুছুন|মুছে ফেলুন|ডিলিট করুন|সরান)$/i;
+            var CLOSE = /^(ok|okay|close|got it|ঠিক আছে|বন্ধ করুন)$/i;
+            // Facebook messages. MINE = my own list is full (never delete). THEIRS = the sender's list is full (delete).
+            var BLOCK = /temporarily (blocked|restricted)|you can't use this feature|we limit how often|going too fast|action blocked/i;
+            var MINE = /you(?:'ve| have)? (?:already )?(?:reached|hit|exceeded)|you (?:already )?have (?:too many|5,?000|the maximum)|your (?:friends? (?:list|limit)|account)/i;
+            var THEIRS = /(?:\bhas\b|\bthey\b|\bthis (?:person|user|account)\b).{0,60}(?:too many friends|friends? limit|limit (?:of|for|on) friends|maximum (?:number of )?friends|5,?000 friends)/i;
+            var LIMIT = /too many friends|friends? limit|maximum number of friends/i;
+
+            var state = { day: '', accepted: 0, removed: 0, holdUntil: 0, why: '', open: true };
+            try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+            var timer, busy = false, idle = 0, fails = 0, removals = 0, tried = new WeakMap();
+
+            function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+            function ses(k, v) { try { if (v === undefined) return sessionStorage.getItem(k); sessionStorage.setItem(k, v); } catch (e) { return null; } }
+            function running() { return ses('jf_paused') !== '1' && Date.now() > state.holdUntil; }
+            function rollDay() { var d = new Date().toDateString(); if (state.day !== d) { state.day = d; state.accepted = 0; state.removed = 0; save(); } }
+            function loggedIn() { return /(^|;\s*)c_user=/.test(document.cookie); }
+            function onList() { return location.pathname.indexOf('/friends') === 0; }
+
+            // ---------- glass UI (no innerHTML, so page security rules do not block it) ----------
+            function el(tag, css, text) { var n = document.createElement(tag); n.style.cssText = css; if (text) n.textContent = text; return n; }
+            var GLASS = 'background:linear-gradient(135deg,rgba(40,50,80,.48),rgba(20,24,44,.34));' +
+              '-webkit-backdrop-filter:blur(14px) saturate(190%);backdrop-filter:blur(14px) saturate(190%);' +
+              'border:1px solid rgba(255,255,255,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 12px 36px rgba(0,0,0,.28);' +
+              'color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.55);font-family:system-ui,sans-serif;';
+            var BTN = 'all:unset;box-sizing:border-box;text-align:center;cursor:pointer;border-radius:16px;padding:12px;font-size:15px;font-weight:600;' +
+              'border:1px solid rgba(255,255,255,.4);background:rgba(255,255,255,.16);color:#fff;';
+
+            var root = el('div', 'position:fixed;left:12px;right:12px;bottom:16px;z-index:2147483647;display:flex;justify-content:center;pointer-events:none;');
+            var card = el('div', GLASS + 'pointer-events:auto;width:100%;max-width:380px;border-radius:26px;padding:16px;box-sizing:border-box;');
+            var pill = el('button', 'all:unset;' + GLASS + 'pointer-events:auto;margin-left:auto;border-radius:99px;padding:12px 18px;font-size:14px;font-weight:700;');
+
+            var head = el('div', 'display:flex;justify-content:space-between;align-items:center;');
+            var hide = el('button', BTN + 'padding:2px 14px;', '–');
+            head.append(el('div', 'font-size:18px;font-weight:800;letter-spacing:.5px;', 'JadugoFBF'), hide);
+            var count = el('div', 'font-size:24px;font-weight:800;margin:8px 0 2px;');
+            var status = el('div', 'font-size:13px;min-height:18px;margin-bottom:12px;');
+            var toggle = el('button', BTN + 'display:block;width:100%;');
+            card.append(head, count, status, toggle);
+            root.append(card, pill);
+
+            function say(t) { status.textContent = t; }
+            function render() {
+              count.textContent = '✓ ' + state.accepted + ' accepted   ✕ ' + state.removed + ' removed';
+              count.style.whiteSpace = 'pre-wrap';
+              toggle.textContent = running() ? 'Pause' : 'Start';
+              toggle.style.background = running() ? 'rgba(255,80,110,.55)' : 'rgba(60,160,255,.6)';
+              pill.textContent = (running() ? '● ' : '○ ') + 'JadugoFBF ' + state.accepted;
+              card.style.display = state.open ? 'block' : 'none';
+              pill.style.display = state.open ? 'none' : 'block';
+            }
+
+            // ---------- page helpers ----------
+            function clean(t) { return (t || '').replace(/[-]|[\uDB80-\uDBFF][\uDC00-\uDFFF]/g, '').replace(/’/g, "'").replace(/\s+/g, ' ').trim(); }
+            function matches(n, re) { return re.test(clean(n.getAttribute('aria-label'))) || re.test(clean(n.textContent)); }
+            function visible(n) { var r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+            function lines(n) { return (n.innerText || '').split('\n').map(clean).filter(Boolean); }
+            function buttons(scope, re) {
+              var all = Array.prototype.filter.call(scope.querySelectorAll('button,[role="button"],[aria-label]'), function (n) {
+                return !root.contains(n) && n.getAttribute('aria-disabled') !== 'true' && visible(n) && matches(n, re);
+              });
+              return all.filter(function (n) { return !all.some(function (o) { return o !== n && n.contains(o); }); });
+            }
+            function info(n) { return lines(n).filter(function (t) { return !CONFIRM.test(t) && !REMOVE.test(t); }); }
+            // smallest box around a button that holds the person's details and their Delete button
+            function cardOf(b) {
+              for (var n = b.parentElement; n && n !== document.body; n = n.parentElement) {
+                if (buttons(n, CONFIRM).length > 1 || buttons(n, REMOVE).length > 1) return null;
+                if (buttons(n, REMOVE).length === 1 && info(n).length) return n;
+              }
+              return null;
+            }
+            // Delete button belonging to exactly this person, or nothing
+            function removeButtonFor(who) {
+              if (!who.length) return null;
+              var found = buttons(document, REMOVE).filter(function (d) {
+                for (var n = d.parentElement; n && n !== document.body; n = n.parentElement) {
+                  if (buttons(n, REMOVE).length > 1) return false;
+                  var have = info(n);
+                  if (who.every(function (t) { return have.indexOf(t) >= 0; })) return true;
+                }
+                return false;
+              });
+              return found.length === 1 ? found[0] : null;
+            }
+            function newText(before) {
+              var seen = {};
+              before.forEach(function (t) { seen[t] = (seen[t] || 0) + 1; });
+              return lines(document.body).filter(function (t) { if (seen[t]) { seen[t]--; return false; } return true; }).join(' ');
+            }
+            function press(n) {
+              ['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach(function (type) {
+                n.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+              });
+              n.click();
+            }
+            function closeDialog() {
+              Array.prototype.forEach.call(document.querySelectorAll('[role="dialog"],[role="alertdialog"]'), function (d) {
+                var c = buttons(d, CLOSE)[0];
+                if (c) press(c);
+              });
+            }
+
+            // ---------- auto accept / remove ----------
+            function next(ms) { clearTimeout(timer); timer = setTimeout(step, ms); }
+            function hold(why) { busy = false; state.holdUntil = Date.now() + 6 * 3600000; state.why = why; save(); render(); say(why); next(60000); }
+            function pause() { busy = false; return 4000 + Math.random() * 4000; }
+            function step() {
+              rollDay(); render();
+              if (busy) return;
+              if (!running()) { say(ses('jf_paused') === '1' ? 'Paused' : state.why); return next(60000); }
+              if (!loggedIn()) { say('Log in. It will start by itself'); return next(3000); }
+              if (!onList()) {
+                var n = Number(ses('jf_go') || 0);
+                if (/checkpoint|two_step|two_factor|login|recover/.test(location.pathname)) { say('Finish the login steps'); return next(3000); }
+                if (n >= 3) { say('Open Friends > Requests'); return next(3000); }
+                ses('jf_go', n + 1); say('Opening friend requests…');
+                location.href = location.origin + '/friends/requests/';
+                return next(8000);
+              }
+              ses('jf_go', 0);
+              var b = buttons(document, CONFIRM).filter(function (x) { var c = cardOf(x); return tried.get(x) !== (c ? info(c).join('|') : ''); })[0];
+              if (!b) {
+                if (++idle < 6) { say('Looking for requests…'); window.scrollBy(0, window.innerHeight * 0.8); return next(2500); }
+                say('No more requests. Checking again in 2 min');
+                clearTimeout(timer);
+                timer = setTimeout(function () { if (running()) location.reload(); else step(); }, 120000);
+                return;
+              }
+              idle = 0; busy = true;
+              b.scrollIntoView({ block: 'center' });
+              var card0 = cardOf(b), who = card0 ? info(card0) : [], key = who.join('|');
+              tried.set(b, key);
+              var before = lines(document.body);
+              say('Accepting…');
+              press(b);
+              setTimeout(function () { check(b, who, key, before); }, 3500);
+            }
+            function check(b, who, key, before) {
+              var msg = newText(before);
+              if (BLOCK.test(msg)) return hold('Stopped: Facebook blocked this action');
+              if (MINE.test(msg) && /friend|limit/i.test(msg)) return hold('Stopped: your own limit is reached');
+              if (THEIRS.test(msg)) {
+                if (removals >= 10) return hold('Stopped: too many removals in a row. Please check');
+                say('Their friend list is full. Removing…');
+                closeDialog();
+                return setTimeout(function () {
+                  var d = removeButtonFor(who);
+                  if (d) { press(d); state.removed++; removals++; fails = 0; save(); }
+                  render(); next(pause());
+                }, 1500);
+              }
+              if (LIMIT.test(msg)) return hold('Stopped: unclear limit message. Please check');
+              var c = b.isConnected && visible(b) && matches(b, CONFIRM) ? cardOf(b) : null;
+              var stuck = b.isConnected && visible(b) && matches(b, CONFIRM) && (c ? info(c).join('|') : '') === key;
+              if (stuck) { closeDialog(); if (++fails >= 3) return hold('Stopped: taps are not working'); }
+              else { fails = 0; removals = 0; state.accepted++; save(); }
+              render(); say('Waiting before the next one…'); next(pause());
+            }
+
+            toggle.onclick = function () {
+              if (running()) { ses('jf_paused', '1'); clearTimeout(timer); render(); return say('Paused'); }
+              ses('jf_paused', '0'); ses('jf_go', 0); state.holdUntil = 0; state.why = ''; idle = fails = removals = 0; save(); render(); say('Starting…'); next(500);
+            };
+            hide.onclick = function () { state.open = false; save(); render(); };
+            pill.onclick = function () { state.open = true; save(); render(); };
+
+            function mount() { if (!root.isConnected) document.documentElement.appendChild(root); }
+            mount(); setInterval(mount, 2000);
+            rollDay(); render();
+            say('Starting…');
+            next(2500);
+          })();
+          JADUGO_END
+      - name: Build APK
+        run: |
+          gradle :app:assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk JadugoFBF.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ github.run_number }}" JadugoFBF.apk --repo "$GITHUB_REPOSITORY" --title "JadugoFBF v${{ github.run_number }}" --notes "Download JadugoFBF.apk and install."
