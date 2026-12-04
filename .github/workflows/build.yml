@@ -40,8 +40,8 @@ jobs:
                   applicationId 'com.jadugo.fbf'
                   minSdk 26
                   targetSdk 34
-                  versionCode 2
-                  versionName '2.0'
+                  versionCode 3
+                  versionName '2.1'
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -53,10 +53,20 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
               <application
                   android:label="JadugoFBF"
                   android:allowBackup="false"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <service
+                      android:name=".JadugoService"
+                      android:enabled="true"
+                      android:exported="false"
+                      android:foregroundServiceType="dataSync" />
+
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
@@ -70,12 +80,85 @@ jobs:
               </application>
           </manifest>
           JADUGO_END
+          cat > app/src/main/java/com/jadugo/fbf/JadugoService.java <<'JADUGO_END'
+          package com.jadugo.fbf;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.app.Service;
+          import android.content.Intent;
+          import android.os.Build;
+          import android.os.IBinder;
+
+          public class JadugoService extends Service {
+              public static final String CHANNEL_ID = "jadugo_bg_channel";
+              public static final int NOTIF_ID = 1001;
+
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+                  createChannel();
+                  startForeground(NOTIF_ID, buildNotification());
+              }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  startForeground(NOTIF_ID, buildNotification());
+                  return START_STICKY;
+              }
+
+              @Override
+              public IBinder onBind(Intent intent) {
+                  return null;
+              }
+
+              private void createChannel() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      NotificationChannel ch = new NotificationChannel(
+                              CHANNEL_ID,
+                              "JadugoFBF Background",
+                              NotificationManager.IMPORTANCE_LOW
+                      );
+                      ch.setDescription("Keeps JadugoFBF active in background");
+                      NotificationManager nm = getSystemService(NotificationManager.class);
+                      if (nm != null) nm.createNotificationChannel(ch);
+                  }
+              }
+
+              private Notification buildNotification() {
+                  Intent openIntent = new Intent(this, MainActivity.class);
+                  openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                  int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                      flags |= PendingIntent.FLAG_IMMUTABLE;
+                  }
+                  PendingIntent pi = PendingIntent.getActivity(this, 0, openIntent, flags);
+
+                  Notification.Builder builder = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                          ? new Notification.Builder(this, CHANNEL_ID)
+                          : new Notification.Builder(this);
+
+                  return builder
+                          .setContentTitle("JadugoFBF Active")
+                          .setContentText("Running in background")
+                          .setSmallIcon(android.R.drawable.ic_popup_sync)
+                          .setContentIntent(pi)
+                          .setOngoing(true)
+                          .build();
+              }
+          }
+          JADUGO_END
           cat > app/src/main/java/com/jadugo/fbf/MainActivity.java <<'JADUGO_END'
           package com.jadugo.fbf;
 
+          import android.Manifest;
           import android.app.Activity;
           import android.content.Intent;
+          import android.content.pm.PackageManager;
           import android.net.Uri;
+          import android.os.Build;
           import android.os.Bundle;
           import android.view.WindowManager;
           import android.webkit.CookieManager;
@@ -96,6 +179,14 @@ jobs:
                   super.onCreate(state);
                   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                          requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 201);
+                      }
+                  }
+
+                  startBackgroundService();
+
                   try (InputStream in = getAssets().open("jadugo.js");
                        Scanner s = new Scanner(in, "UTF-8").useDelimiter("\\A")) {
                       script = s.next();
@@ -108,6 +199,9 @@ jobs:
                   ws.setJavaScriptEnabled(true);
                   ws.setDomStorageEnabled(true);
                   ws.setAllowFileAccess(false);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
+                      ws.setMediaPlaybackRequiresUserGesture(false);
+                  }
                   CookieManager.getInstance().setAcceptCookie(true);
 
                   web.setWebChromeClient(new WebChromeClient());
@@ -134,6 +228,15 @@ jobs:
                   web.loadUrl("https://m.facebook.com/");
               }
 
+              private void startBackgroundService() {
+                  Intent svc = new Intent(this, JadugoService.class);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      startForegroundService(svc);
+                  } else {
+                      startService(svc);
+                  }
+              }
+
               private static boolean isFacebook(Uri u) {
                   String h = u.getHost();
                   return "https".equals(u.getScheme()) && h != null
@@ -144,6 +247,18 @@ jobs:
               public void onBackPressed() {
                   if (web.canGoBack()) web.goBack();
                   else super.onBackPressed();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  startBackgroundService();
+                  if (web != null && web.getUrl() != null && isFacebook(Uri.parse(web.getUrl()))) {
+                      web.evaluateJavascript(
+                              "if (window.__jadugo && typeof step === 'function') { try { step(); } catch (e) {} }",
+                              null
+                      );
+                  }
               }
 
               @Override
@@ -224,7 +339,6 @@ jobs:
               return all.filter(function (n) { return !all.some(function (o) { return o !== n && n.contains(o); }); });
             }
             function info(n) { return lines(n).filter(function (t) { return !CONFIRM.test(t) && !REMOVE.test(t); }); }
-            // smallest box around a button that holds the person's details and their Delete button
             function cardOf(b) {
               for (var n = b.parentElement; n && n !== document.body; n = n.parentElement) {
                 if (buttons(n, CONFIRM).length > 1 || buttons(n, REMOVE).length > 1) return null;
@@ -232,7 +346,6 @@ jobs:
               }
               return null;
             }
-            // Delete button belonging to exactly this person, or nothing
             function removeButtonFor(who) {
               if (!who.length) return null;
               var found = buttons(document, REMOVE).filter(function (d) {
